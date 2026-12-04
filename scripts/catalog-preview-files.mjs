@@ -3,24 +3,33 @@
 // only an index (look id → { key, file }). The control page used to import the
 // images as ~11 MB of base64, which blocked the whole module graph on mobile.
 import { createHash } from "node:crypto";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 
 export const PREVIEW_DIR = new URL("../public/previews/", import.meta.url);
 export const INDEX_FILE = new URL("../catalog-previews.mjs", import.meta.url);
 
-export const previewFileName = (id) =>
-  createHash("sha1").update(id).digest("hex").slice(0, 12) + ".webp";
+// Named by content: a re-baked picture gets a new URL, so caches (HTTP and the
+// service worker's, which carries previews across releases) can never serve a stale one.
+export const previewFileName = (bytes) =>
+  createHash("sha1").update(bytes).digest("hex").slice(0, 12) + ".webp";
 
 export async function writePreviews(previews) {
   await mkdir(PREVIEW_DIR, { recursive: true });
   const index = {};
   const keep = new Set();
   for (const [id, preview] of Object.entries(previews)) {
-    const file = previewFileName(id);
-    keep.add(file);
     const match = /^data:image\/webp;base64,(.*)$/.exec(preview.url ?? "");
-    if (match)
-      await writeFile(new URL(file, PREVIEW_DIR), Buffer.from(match[1], "base64"));
+    let file;
+    if (match) {
+      const bytes = Buffer.from(match[1], "base64");
+      file = previewFileName(bytes);
+      await writeFile(new URL(file, PREVIEW_DIR), bytes);
+    } else {
+      // A kept entry (partial --families bake): its file must still exist.
+      file = new URL(preview.url).pathname.split("/").pop();
+      await access(new URL(file, PREVIEW_DIR));
+    }
+    keep.add(file);
     index[id] = { key: preview.key, file };
   }
   for (const file of await readdir(PREVIEW_DIR))

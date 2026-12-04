@@ -15,13 +15,17 @@ export function warmPreviews({ concurrency = 3 } = {}) {
     return;
   const urls = Object.values(PREVIEWS).map((preview) => preview.url);
   let next = 0;
+  let failures = 0;
   const worker = async () => {
-    while (next < urls.length) {
+    while (next < urls.length && failures < 5) {
       await new Promise((resolve) =>
         (self.requestIdleCallback ?? setTimeout)(resolve, { timeout: 2000 }),
       );
       if (document.hidden) continue;
-      await fetch(urls[next++]).catch(() => {});
+      const url = urls[next++];
+      if (await caches.match(url).catch(() => null)) continue;
+      const ok = await fetch(url).then((r) => r.ok, () => false);
+      failures = ok ? 0 : failures + 1;
     }
   };
   for (let i = 0; i < concurrency; i++) worker();

@@ -21,6 +21,21 @@ self.addEventListener("activate", (event) =>
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
+      // Previews are named by content, so earlier releases' copies stay valid:
+      // carry them over instead of re-downloading ~9 MB after every update.
+      if (BUILT) {
+        const next = await caches.open(CACHE);
+        for (const key of keys) {
+          if (key === CACHE || !key.startsWith("phosphor-")) continue;
+          const old = await caches.open(key);
+          for (const request of await old.keys()) {
+            if (!PREVIEW.test(new URL(request.url).pathname)) continue;
+            if (await next.match(request)) continue;
+            const response = await old.match(request);
+            if (response) await next.put(request, response);
+          }
+        }
+      }
       await Promise.all(
         keys
           .filter((k) => k.startsWith("phosphor-") && (!BUILT || k !== CACHE))
