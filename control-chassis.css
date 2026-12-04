@@ -35,7 +35,7 @@ body::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: url("public/ui/biomechanical-page-shell.png") 0 0 / 100% 100%
+  background: url("public/ui/biomechanical-page-shell.webp") 0 0 / 100% 100%
     no-repeat;
   pointer-events: none;
   z-index: 3;
@@ -245,7 +245,7 @@ body::before {
   }
   body::before {
     height: var(--chassis-height);
-    background-image: url("public/ui/biomechanical-page-portrait.png");
+    background-image: url("public/ui/biomechanical-page-portrait.webp");
   }
   .topbar {
     position: absolute;

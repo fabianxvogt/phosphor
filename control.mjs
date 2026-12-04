@@ -50,6 +50,7 @@ import {
   OWN_PREFIX,
 } from "./catalog.mjs";
 import { PREVIEWS } from "./catalog-previews.mjs";
+import { warmPreviews } from "./preview-warmup.mjs";
 import { Thumbnails } from "./catalog-thumbs.mjs";
 import { CatalogPanel } from "./control-catalog.mjs";
 import { setupControlUI, syncControlPalette } from "./control-ui.mjs";
@@ -2076,6 +2077,7 @@ if ("serviceWorker" in navigator) {
         );
       };
       notify();
+      navigator.serviceWorker.ready.then(() => setTimeout(warmPreviews, 4000));
       registration.addEventListener("updatefound", () =>
         registration.installing?.addEventListener("statechange", notify),
       );

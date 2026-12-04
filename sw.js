@@ -4,6 +4,7 @@ const CACHE = `phosphor-performance-v2-${REVISION}`;
 const BUILT = /^[a-f0-9]+$/.test(REVISION);
 // Replaced by build.mjs from the HTML/module import graph. Dev never caches.
 const ASSETS = ["__ASSETS__"];
+const PREVIEW = /\/public\/previews\/[0-9a-f]+\.webp$/;
 self.addEventListener("install", (event) => {
   if (!BUILT) return;
   event.waitUntil(
@@ -64,7 +65,13 @@ self.addEventListener("fetch", (event) => {
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(event.request, { ignoreSearch: true });
       if (cached) return cached;
-      return fetch(event.request);
+      const response = await fetch(event.request);
+      // Baked catalog previews are not precached at install (that would pull
+      // ~9 MB over a phone's connection next to the first load); each is cached
+      // when first shown or by the idle warm-up in preview-warmup.mjs.
+      if (response.ok && PREVIEW.test(new URL(event.request.url).pathname))
+        event.waitUntil(cache.put(event.request, response.clone()));
+      return response;
     }),
   );
 });

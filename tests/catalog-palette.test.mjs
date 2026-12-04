@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CatalogPanel } from "../control-catalog.mjs";
@@ -60,6 +61,8 @@ test("every authored catalogue look has a matching baked preview", async () => {
     const preview = PREVIEWS[look.id];
     assert.ok(preview, look.id);
     assert.equal(preview.key, thumbnailKey(look.snapshot), look.id);
-    assert.match(preview.url, /^data:image\/webp;base64,/, look.id);
+    assert.match(preview.url, /\/public\/previews\/[0-9a-f]{12}\.webp$/, look.id);
+    const file = await readFile(new URL(preview.url));
+    assert.equal(file.subarray(8, 12).toString(), "WEBP", look.id);
   }
 });

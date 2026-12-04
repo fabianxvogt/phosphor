@@ -1,22 +1,28 @@
 {
   "assets": [
     {
-      "file": "biomechanical-page-shell.png",
+      "file": "biomechanical-page-shell.webp",
       "source": "ChatGPT Image Oct 11 2026 09_59_14 PM-upscaled-4x.png",
-      "provenance": "Owner-provided upscale of the approved whole-page chassis, copied unchanged.",
+      "provenance": "Owner-provided upscale of the approved whole-page chassis. Shipped as lossless-alpha WebP (quality 92, same pixel size) of the original PNG in docs/art-source/; the PNG is not part of the release.",
       "width": 3072,
       "height": 1924,
       "transparentPanels": true,
-      "sha256": "189eb787b5912f557163f2d5aed63e1d2a354bff66efcc4f5ad9b9e5d42998f0"
+      "sourceFile": "biomechanical-page-shell.png",
+      "sourcePath": "docs/art-source/biomechanical-page-shell.png",
+      "sourceSha256": "189eb787b5912f557163f2d5aed63e1d2a354bff66efcc4f5ad9b9e5d42998f0",
+      "sha256": "4103e5ee89b2f3a1450074171d78b441c7d78220df8886999c19067fa422a8bb"
     },
     {
-      "file": "biomechanical-page-portrait.png",
+      "file": "biomechanical-page-portrait.webp",
       "source": "ChatGPT Image Oct 11 2026 09_59_22 PM-upscaled-4x.png",
-      "provenance": "Owner-provided upscale of the approved whole-page chassis, copied unchanged.",
+      "provenance": "Owner-provided upscale of the approved whole-page chassis. Shipped as lossless-alpha WebP (quality 92, same pixel size) of the original PNG in docs/art-source/; the PNG is not part of the release.",
       "width": 1024,
       "height": 3072,
       "transparentPanels": true,
-      "sha256": "3c06f225ccfd324b6fd40b34c0658827308651cc4f9e8f1d2a5dbdb2fe6b7962"
+      "sourceFile": "biomechanical-page-portrait.png",
+      "sourcePath": "docs/art-source/biomechanical-page-portrait.png",
+      "sourceSha256": "3c06f225ccfd324b6fd40b34c0658827308651cc4f9e8f1d2a5dbdb2fe6b7962",
+      "sha256": "32a549329e7a6bfebd8881ace44c65c0686659bf2d479157e445a5cee8fece79"
     }
   ]
 }
