@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { walkAssets, previewFiles } from "./build.mjs";
+import { walkAssets, previewFiles, withModulePreload } from "./build.mjs";
 
 export async function verifyDistribution(root, dist = resolve(root, "dist")) {
   const files = await walkAssets(root);
@@ -14,10 +14,12 @@ export async function verifyDistribution(root, dist = resolve(root, "dist")) {
   const assets = new Set(JSON.parse(list[1]));
   for (const file of files) {
     if (!assets.has(`./${file}`)) throw new Error(`Reachable asset not precached: ${file}`);
-    const [source, copy] = await Promise.all([
+    let [source, copy] = await Promise.all([
       readFile(resolve(root, file)),
       readFile(resolve(dist, file)),
     ]);
+    // index.html additionally carries the generated modulepreload links.
+    if (file === "index.html") source = Buffer.from(await withModulePreload(root, source.toString("utf8")));
     if (!source.equals(copy)) throw new Error(`Distribution differs: ${file}`);
   }
   for (const asset of assets) {
