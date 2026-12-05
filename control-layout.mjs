@@ -78,19 +78,20 @@ export function setupPanelLayout() {
     document.querySelector(".catalog-refine"),
     filterSelect,
   );
+  // Only the frame for the current layout is fetched (the page preloads the
+  // same file); the other one loads if the window is resized across 1100px.
   const images = {};
-  for (const [key, file] of [
-    ["desktop", "shell"],
-    ["portrait", "portrait"],
-  ]) {
+  function frame(key) {
+    if (images[key]) return images[key];
     const image = new Image();
     images[key] = image;
     image.onload = schedule;
     image.onerror = schedule;
     image.src = new URL(
-      `./public/ui/biomechanical-page-${file}.png`,
+      `./public/ui/biomechanical-page-${key === "desktop" ? "shell" : "portrait"}.webp`,
       import.meta.url,
     ).href;
+    return image;
   }
   const rect = (element, bounds) => {
     for (const key of ["left", "top", "width", "height"])
@@ -293,7 +294,7 @@ export function setupPanelLayout() {
       mode = nextMode;
       buildGrips();
     }
-    const image = images[mode];
+    const image = frame(mode);
     if (!image.complete || !image.naturalWidth) {
       delete body.dataset.panelLayout;
       body.style.removeProperty("--chassis-height");

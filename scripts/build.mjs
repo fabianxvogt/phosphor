@@ -1,4 +1,4 @@
-import { cp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, readFile, writeFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve, relative, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,25 +61,38 @@ export async function walkAssets(root, entries = ["index.html", "stage.html", "u
   return [...visited].sort();
 }
 
+// Baked catalog previews are fetched per card and cached on first use (see sw.js);
+// they ship in dist but stay out of the install-time precache.
+export async function previewFiles(root) {
+  const dir = resolve(root, "public/previews");
+  try {
+    return (await readdir(dir)).sort().map(name => `public/previews/${name}`);
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
 export async function build(root) {
   const dist = resolve(root, "dist");
   const files = [...await walkAssets(root), "sw.js"];
+  const previews = await previewFiles(root);
   const hash = createHash("sha256");
-  for (const file of files) {
+  for (const file of [...files, ...previews]) {
     hash.update(file);
     hash.update(await readFile(resolve(root, file)));
   }
   const revision = hash.digest("hex").slice(0, 16);
   await rm(dist, { recursive: true, force: true });
   await mkdir(dist, { recursive: true });
-  for (const file of files) {
+  for (const file of [...files, ...previews]) {
     await mkdir(dirname(resolve(dist, file)), { recursive: true });
     await cp(resolve(root, file), resolve(dist, file));
   }
   const assets = ["./", ...files.map(file => `./${file}`)];
   const worker = await readFile(resolve(root, "sw.js"), "utf8");
   await writeFile(resolve(dist, "sw.js"), worker.replace("__BUILD__", revision).replace('["__ASSETS__"]', JSON.stringify(assets)));
-  console.log(`Built ${files.length} reachable assets in ${dist} (${revision})`);
+  console.log(`Built ${files.length} reachable assets (+${previews.length} previews) in ${dist} (${revision})`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

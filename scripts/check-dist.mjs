@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { walkAssets } from "./build.mjs";
+import { walkAssets, previewFiles } from "./build.mjs";
 
 export async function verifyDistribution(root, dist = resolve(root, "dist")) {
   const files = await walkAssets(root);
@@ -23,6 +23,13 @@ export async function verifyDistribution(root, dist = resolve(root, "dist")) {
   for (const asset of assets) {
     if (asset !== "./" && (!asset.startsWith("./") || asset.includes(".."))) throw new Error(`Unsafe precache asset: ${asset}`);
     await readFile(resolve(dist, asset === "./" ? "index.html" : asset.slice(2)));
+  }
+  for (const file of await previewFiles(root)) {
+    const [source, copy] = await Promise.all([
+      readFile(resolve(root, file)),
+      readFile(resolve(dist, file)),
+    ]);
+    if (!source.equals(copy)) throw new Error(`Distribution differs: ${file}`);
   }
   return files.length;
 }
