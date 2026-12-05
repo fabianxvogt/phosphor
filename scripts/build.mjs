@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { resolve, relative, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-function moduleImports(text) {
+export function moduleImports(text, includeDynamic = true) {
   // Tokenize strings/templates/comments as units so shader text and comments
   // cannot invent dependencies. Only literal import specifiers are reachable.
   const tokens = [...text.matchAll(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|[(){};*.]/g)]
@@ -15,7 +15,7 @@ function moduleImports(text) {
     if (token !== "import" && token !== "export") continue;
     let specifier;
     if (token === "import" && isString(tokens[i+1])) specifier = tokens[i+1];
-    else if (token === "import" && tokens[i+1] === "(" && isString(tokens[i+2])) specifier = tokens[i+2];
+    else if (includeDynamic && token === "import" && tokens[i+1] === "(" && isString(tokens[i+2])) specifier = tokens[i+2];
     else if (tokens[i+1] !== "." && tokens[i+1] !== "(" && (token === "import" || tokens[i+1] === "{" || tokens[i+1] === "*")) {
       for (let j=i+1;j<tokens.length;j++) {
         if (tokens[j] === ";" || tokens[j] === "import" || tokens[j] === "export") break;
@@ -61,6 +61,32 @@ export async function walkAssets(root, entries = ["index.html", "stage.html", "u
   return [...visited].sort();
 }
 
+// Browsers find static imports only after parsing the importing module, so ~150
+// modules load as a deep request waterfall. Listing the whole static graph of the
+// entry module as <link rel=modulepreload> lets them download in parallel.
+export async function staticModuleGraph(root, entry) {
+  const seen = new Set();
+  async function visit(file) {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const refs = moduleImports(await readFile(resolve(root, file), "utf8"), false);
+    for (const ref of refs) {
+      if (/^(?:[a-z]+:|\/\/|#)/i.test(ref)) continue;
+      await visit(relative(root, resolve(dirname(resolve(root, file)), ref.split(/[?#]/, 1)[0])));
+    }
+  }
+  await visit(entry);
+  return [...seen].sort();
+}
+
+export async function withModulePreload(root, html) {
+  const entry = html.match(/<script\b[^>]*type="module"[^>]*\bsrc="([^"]+)"/)?.[1];
+  if (!entry) return html;
+  const links = (await staticModuleGraph(root, entry))
+    .map(file => `    <link rel="modulepreload" href="${file.replaceAll("\\", "/")}" />\n`).join("");
+  return html.replace("  </head>", `${links}  </head>`);
+}
+
 // Baked catalog previews are fetched per card and cached on first use (see sw.js);
 // they ship in dist but stay out of the install-time precache.
 export async function previewFiles(root) {
@@ -82,6 +108,8 @@ export async function build(root) {
     hash.update(file);
     hash.update(await readFile(resolve(root, file)));
   }
+  // Generated index.html content (modulepreload links) is part of the release.
+  hash.update(await withModulePreload(root, await readFile(resolve(root, "index.html"), "utf8")));
   const revision = hash.digest("hex").slice(0, 16);
   await rm(dist, { recursive: true, force: true });
   await mkdir(dist, { recursive: true });
@@ -89,6 +117,8 @@ export async function build(root) {
     await mkdir(dirname(resolve(dist, file)), { recursive: true });
     await cp(resolve(root, file), resolve(dist, file));
   }
+  const page = resolve(dist, "index.html");
+  await writeFile(page, await withModulePreload(root, await readFile(page, "utf8")));
   const assets = ["./", ...files.map(file => `./${file}`)];
   const worker = await readFile(resolve(root, "sw.js"), "utf8");
   await writeFile(resolve(dist, "sw.js"), worker.replace("__BUILD__", revision).replace('["__ASSETS__"]', JSON.stringify(assets)));
