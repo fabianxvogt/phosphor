@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { walkAssets, previewFiles, withModulePreload } from "./build.mjs";
+import { walkAssets, previewFiles, withModulePreload, lazyScenesSource } from "./build.mjs";
 
 export async function verifyDistribution(root, dist = resolve(root, "dist")) {
   const files = await walkAssets(root);
@@ -19,6 +19,7 @@ export async function verifyDistribution(root, dist = resolve(root, "dist")) {
       readFile(resolve(dist, file)),
     ]);
     // index.html additionally carries the generated modulepreload links.
+    if (file === "scenes.mjs") source = Buffer.from(await lazyScenesSource(root));
     if (file === "index.html") source = Buffer.from(await withModulePreload(root, source.toString("utf8")));
     if (!source.equals(copy)) throw new Error(`Distribution differs: ${file}`);
   }
