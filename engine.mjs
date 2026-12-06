@@ -199,6 +199,10 @@ export class Engine {
     const activeId = this.active?.scene || this.scenes[0]?.id;
     if (activeId) this.compileScene(this.scenes.find((s) => s.id === activeId));
     let index = 0;
+    const later = () => {
+      if (window.requestIdleCallback) window.requestIdleCallback(background);
+      else setTimeout(background, 0);
+    };
     const background = () => {
       if (generation !== this.compileGeneration || this.disposed || this.lost)
         return;
@@ -208,12 +212,21 @@ export class Engine {
       )
         index++;
       if (index === this.scenes.length) return;
-      this.compileScene(this.scenes[index++]);
-      if (window.requestIdleCallback) window.requestIdleCallback(background);
-      else setTimeout(background, 0);
+      const scene = this.scenes[index++];
+      // Lazy scenes (dist build) fetch their module first, one at a time.
+      if (scene.load && !scene.loaded) {
+        scene.load().then(() => {
+          this.compileScene(scene);
+          later();
+        }, later);
+        return;
+      }
+      this.compileScene(scene);
+      later();
     };
-    if (window.requestIdleCallback) window.requestIdleCallback(background);
-    else setTimeout(background, 0);
+    // Warming the other families must not compete with the first paint.
+    if (document.readyState === "complete") later();
+    else window.addEventListener("load", later, { once: true });
   }
   program(source, deferred = false, vertexSource = vertex) {
     const gl = this.gl;
@@ -256,6 +269,16 @@ export class Engine {
   }
   compileScene(scene) {
     if (!scene || this.programs.has(scene.id)) return;
+    // Lazy scene stub (dist build): shader fields arrive with scene.load().
+    if (scene.load && !scene.loaded) {
+      scene.load().then(
+        () => {
+          if (!this.disposed && !this.lost) this.compileScene(scene);
+        },
+        () => {},
+      );
+      return;
+    }
     const programs = {
       visual: null,
       simulation: null,
@@ -458,7 +481,18 @@ export class Engine {
   // Resolves true once the family's programs are compiled and linked.
   async ready(id) {
     if (this.disposed || this.lost || this.gl.isContextLost()) return false;
-    this.compileScene(this.scenes.find((s) => s.id === id));
+    const scene = this.scenes.find((s) => s.id === id);
+    if (scene?.load && !scene.loaded) {
+      try {
+        await scene.load();
+      } catch {
+        return false;
+      }
+    }
+    // A load() deferred for the same reason must have run by now.
+    await this.pendingLoad;
+    if (this.disposed || this.lost || this.gl.isContextLost()) return false;
+    this.compileScene(scene);
     while (!this.disposed && !this.lost && !this.gl.isContextLost()) {
       if (this.checkScene(id)) return true;
       if (this.programs.get(id)?.error || !this.programs.has(id)) return false;
@@ -955,6 +989,26 @@ export class Engine {
     if (this.lost) {
       this.active = structuredClone(snapshot);
       this.activeOptions = { ...opts, energy: opts?.energy ?? this.level };
+      return;
+    }
+    // Lazy scene stub (dist build): fetch the module, then run this load.
+    // The newest load wins; an older one still waiting is dropped.
+    const token = (this.loadToken = (this.loadToken ?? 0) + 1);
+    if (scene.load && !scene.loaded) {
+      this.pendingLoad = scene.load().then(
+        () => {
+          if (token === this.loadToken && !this.disposed)
+            this.load(snapshot, seconds, opts);
+        },
+        (error) =>
+          this.onError(
+            tr("{value1} disabled: {value2}", {
+              value1: tr(scene.name),
+              value2: error.message,
+            }),
+            scene.id,
+          ),
+      );
       return;
     }
     this.compileScene(scene);
