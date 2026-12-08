@@ -142,6 +142,7 @@ export class Engine {
       );
     });
     canvas.addEventListener("webglcontextrestored", () => {
+      if (this.disposed) return;
       this.lost = false;
       try {
         const saved = this.active;

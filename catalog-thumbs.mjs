@@ -12,6 +12,7 @@ const STEP_MS = 4; // keep this much idle time in reserve before each step
 const STEPS_PER_SLICE = 4;
 const BUSY_RETRY_MS = 400;
 const FENCE_RETRY_MS = 16;
+const ENGINE_RETRY_MS = 30000;
 
 export class Thumbnails {
   constructor({
@@ -40,6 +41,7 @@ export class Thumbnails {
     this.scheduled = false;
     this.fence = null;
     this.failedFamilies = new Set();
+    this.failedAt = 0;
   }
 
   get(id) {
@@ -112,6 +114,9 @@ export class Thumbnails {
   }
 
   #ensureEngine() {
+    // Creation failed earlier (GPU gone for a moment): try again after a pause.
+    if (this.engine === null && Date.now() - this.failedAt > ENGINE_RETRY_MS)
+      this.engine = undefined;
     if (this.engine !== undefined) return this.engine;
     try {
       this.engine = this.createEngine();
@@ -119,6 +124,7 @@ export class Thumbnails {
       Object.assign(this.engine.options, { flashLimit: true, kaleido: 1 });
     } catch (error) {
       this.engine = null;
+      this.failedAt = Date.now();
       this.onError(
         tr("Catalog thumbnails unavailable: {message}", {
           message: errorText(error),
@@ -130,7 +136,20 @@ export class Thumbnails {
 
   #start(entry) {
     const engine = this.#ensureEngine();
-    if (!engine || engine.lost) return this.#fail(entry);
+    if (engine?.lost) {
+      // Its context is gone: drop the engine so the next card builds a new one,
+      // and leave this card without a cached failure so it is asked again.
+      try {
+        engine.dispose();
+      } catch {}
+      this.engine = null;
+      this.failedAt = Date.now();
+      this.job = null;
+      if (this.requests.get(entry.id) === entry) this.requests.delete(entry.id);
+      this.onReady(entry.id);
+      return;
+    }
+    if (!engine) return this.#fail(entry);
     const scene = entry.snapshot.scene;
     if (this.failedFamilies.has(scene)) return this.#fail(entry);
     const job = { ...entry, request: entry, phase: "compile", frame: 0 };

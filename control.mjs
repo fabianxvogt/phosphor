@@ -52,6 +52,7 @@ import {
 import { PREVIEWS } from "./catalog-previews.mjs";
 import { warmPreviews } from "./preview-warmup.mjs";
 import { Thumbnails } from "./catalog-thumbs.mjs";
+import { PreviewHost } from "./preview-host.mjs";
 import { CatalogPanel } from "./control-catalog.mjs";
 import { setupControlUI, syncControlPalette } from "./control-ui.mjs";
 import { RhythmPanel } from "./control-rhythm.mjs";
@@ -243,8 +244,8 @@ function resumeLocalPerformance() {
   applyPreviewSize();
   if (state) localPerformance?.restore(state, now());
   // Present the restored look before revealing the local canvas.
-  editorEngine?.advance(0, true);
-  if (editorEngine) localPreviewContext.drawImage($("editorCanvas"), 0, 0);
+  editorEngine.advance(0, true);
+  if (!editorEngine.headless) drawLocalPreview();
   updatePreview();
   return true;
 }
@@ -371,7 +372,7 @@ function updatePreview() {
       .some((t) => t.readyState === "live");
   $("preview").hidden = !live;
   $("localPreview").hidden = !!live;
-  $("previewEmpty").hidden = !!live || !!editorEngine;
+  $("previewEmpty").hidden = !!live || !editorEngine.headless;
 }
 window.__phosphorControl = {
   demoAudio,
@@ -695,12 +696,12 @@ function renderStatus() {
   const st = alive
     ? status.stage
     : {
-        width: editorEngine?.width ?? 0,
-        height: editorEngine?.height ?? 0,
+        width: editorEngine.width,
+        height: editorEngine.height,
         fps: localFps,
       };
   $("renderReadout").textContent =
-    editorEngine || alive
+    !editorEngine.headless || alive
       ? tr("{value1}×{value2} · {value3} fps", {
           value1: st.width,
           value2: st.height,
@@ -746,23 +747,70 @@ function renderStatus() {
 }
 
 // --- clip editor ------------------------------------------------------------
+// The preview engine can fail or be lost (GPU process crash, out of GPU
+// memory, too many contexts). The show, catalog, worlds and top bar must not
+// depend on it: without a GPU the Show runs on a HeadlessEngine and the host
+// keeps trying to bring a real Engine back (preview-host.mjs).
 let editorEngine = null;
-try {
-  editorEngine = new Engine($("editorCanvas"), scenes, (m) =>
-    log(tr("Editor: {value1}", { value1: m })),
-  );
-  editorEngine.resize(480, 270);
-} catch (error) {
-  log(tr("Editor preview unavailable: {value1}", { value1: errorText(error) }));
-}
-if (editorEngine)
-  localPerformance = new ControlPreview(editorEngine, set, scenes, now());
+let previewLimits = {};
+let unavailableLogged = false;
+const previewHost = new PreviewHost({
+  create() {
+    // A lost context never returns on its canvas once Chrome gave up on it:
+    // every attempt after the first starts on a fresh canvas element.
+    let canvas = $("editorCanvas");
+    if (canvas.dataset.used) {
+      const fresh = canvas.cloneNode(false);
+      canvas.replaceWith(fresh);
+      canvas = fresh;
+    }
+    canvas.dataset.used = "1";
+    const engine = new Engine(canvas, scenes, (m) =>
+      log(tr("Editor: {value1}", { value1: m })),
+    );
+    engine.resize(480, 270);
+    return engine;
+  },
+  onUnavailable(error, attempt) {
+    if (!unavailableLogged || attempt % 5 === 0)
+      log(
+        tr("Editor preview unavailable: {value1}", {
+          value1: errorText(error),
+        }),
+      );
+    unavailableLogged = true;
+    if (localPerformance) updatePreview();
+  },
+  onRebuild: () =>
+    log(tr("Graphics did not come back. Rebuilding the preview at a lower size.")),
+  onEngine(engine, { recovered }) {
+    editorEngine = engine;
+    previewLimits = engine.headless ? {} : resolutionLimits(engine.gl);
+    if (localPerformance) {
+      // New engine, same show: replay the current look and performance onto it.
+      const state = localPerformance.state(now());
+      localPerformance.engine = engine;
+      localPerformance.updateSet(set);
+      localPerformance.apply([{ type: "shared", shared: localPerformance.show.shared }]);
+      localPerformance.restore(state, now());
+      localFps = null;
+      applyPreviewSize();
+    }
+    if (!engine.headless) {
+      unavailableLogged = false;
+      if (recovered) toast(tr("Preview restored."));
+    }
+    if (localPerformance) updatePreview();
+  },
+});
+editorEngine = previewHost.start();
+if (!editorEngine.headless) previewLimits = resolutionLimits(editorEngine.gl);
+localPerformance = new ControlPreview(editorEngine, set, scenes, now());
 const localPreviewContext = $("localPreview").getContext("2d");
 
 // The main preview defaults to native pixels, with optional lower output sizes.
 // A live stage supplies its full-resolution stream; only the small Look editor
 // renders separately at reduced size while the stage owns the main picture.
-const previewLimits = editorEngine ? resolutionLimits(editorEngine.gl) : {};
 let localFps = null;
 let nativeScreen = null;
 function applyPreviewSize() {
@@ -777,8 +825,14 @@ function applyPreviewSize() {
         ),
         set.options.outputResolution,
       );
-  if (editorEngine && (editorEngine.width !== w || editorEngine.height !== h)) {
-    editorEngine.resize(w, h);
+  // After lost contexts the local preview renders smaller (see PreviewHost);
+  // the canvas shown keeps the requested size and is scaled up by drawImage.
+  const factor = 2 ** previewHost.degrade;
+  const [rw, rh] = alive
+    ? [w, h]
+    : [Math.max(2, Math.round(w / factor)), Math.max(2, Math.round(h / factor))];
+  if (editorEngine.width !== rw || editorEngine.height !== rh) {
+    editorEngine.resize(rw, rh);
     localFps = null;
   }
   if ($("localPreview").width !== w) $("localPreview").width = w;
@@ -963,7 +1017,7 @@ function syncRhythmStatus(rhythm) {
   if (changedRhythm) saveSoon();
 }
 function previewDraftRhythm(pattern) {
-  if (!draft || !editorEngine) return;
+  if (!draft) return;
   if (pattern) {
     const alreadyPreviewing = rhythmPreviewActive;
     rhythmPreviewActive = true;
@@ -1117,7 +1171,7 @@ function draftClip() {
   return clip;
 }
 function previewDraft(manual = true) {
-  if (!editorEngine || !draft) return;
+  if (!draft) return;
   editorFollowsLive = false;
   resumeLocalPerformance();
   if (stageAlive()) {
@@ -1134,7 +1188,7 @@ function previewDraft(manual = true) {
   }
 }
 function editDraft() {
-  if (!editorEngine || !draft) return;
+  if (!draft) return;
   editorFollowsLive = false;
   resumeLocalPerformance();
   if (stageAlive()) editorEngine.setSnapshot(draftClip().snapshot);
@@ -1454,13 +1508,22 @@ function breed() {
   );
   $("variations").showPopover();
 }
+// The editor canvas is replaced after a lost context: always look it up.
+function drawLocalPreview() {
+  const canvas = $("editorCanvas");
+  if (editorEngine.lost || !canvas.width) return;
+  const target = $("localPreview");
+  try {
+    localPreviewContext.drawImage(canvas, 0, 0, target.width, target.height);
+  } catch {}
+}
 let editorLoop = 0;
 let lastLocalStatus = 0;
 let fpsFrames = 0,
   fpsSince = 0;
 function animateEditor(ms) {
   requestAnimationFrame(animateEditor);
-  if (!editorEngine || document.hidden || ms - editorLoop < 1000 / 30) return;
+  if (document.hidden || ms - editorLoop < 1000 / 30) return;
   const dt = Math.min(0.1, (ms - editorLoop) / 1000);
   editorLoop = ms;
   fpsFrames++;
@@ -1491,8 +1554,8 @@ function animateEditor(ms) {
       });
     if (!status.status.paused) editorEngine.advance(dt, false);
   } else presented = !!localPerformance?.tick(ms / 1000, dt);
-  if (!$("localPreview").hidden && presented)
-    localPreviewContext.drawImage($("editorCanvas"), 0, 0);
+  if (!$("localPreview").hidden && presented && !editorEngine.headless)
+    drawLocalPreview();
   if (!stageAlive() && ms - lastLocalStatus >= 200) {
     lastLocalStatus = ms;
     renderStatus();
@@ -2024,10 +2087,47 @@ window.addEventListener("beforeunload", () => {
     saveSet(localStorage, set);
   } catch {}
 });
+// Coming back to the tab is a good moment to retry a missing preview now.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) previewHost.retryNow();
+});
 setInterval(() => {
+  previewHost.poll();
   if (resumeLocalPerformance()) renderStatus();
   syncLocalDemo();
 }, 1000);
+
+// A scene module that still fails after its retries (see lazyScenesSource)
+// usually means the network dropped or a new release replaced the files this
+// page was built against. Check for a release and, when nothing is running on
+// stage, reload once. The sessionStorage stamp keeps this from ever looping.
+const RELOAD_STAMP = "phosphor-scene-reload";
+let sceneFailureHandled = false;
+addEventListener("phosphor-scene-load-failed", async () => {
+  if (sceneFailureHandled) return;
+  sceneFailureHandled = true;
+  toast(tr("A look could not be loaded. Trying again."));
+  let recently = true;
+  try {
+    recently = Date.now() - Number(sessionStorage.getItem(RELOAD_STAMP)) < 600000;
+  } catch {}
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    await registration?.update();
+  } catch {}
+  if (recently || stageAlive() || navigator.onLine === false) {
+    // Let a later failure try again once the pause has passed.
+    setTimeout(() => (sceneFailureHandled = false), 60000);
+    return;
+  }
+  try {
+    sessionStorage.setItem(RELOAD_STAMP, String(Date.now()));
+  } catch {
+    return;
+  }
+  log(tr("A look still cannot be loaded. Checking for a new release."));
+  setTimeout(() => location.reload(), 1500);
+});
 
 // A freshly opened window starts on the newest complete release. Once the
 // performer has interacted, or while the stage or any other Phosphor window
