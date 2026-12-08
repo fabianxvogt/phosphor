@@ -89,6 +89,10 @@ export class PreviewHost {
     this.lostSince = null;
     this.onRebuild(this.degrade);
     try {
+      // Release the GPU context now, and stop a late "restored" from reviving
+      // the old engine next to the new one.
+      this.engine.disposed = true;
+      this.engine.gl?.getExtension("WEBGL_lose_context")?.loseContext();
       this.engine.dispose?.();
     } catch {}
     this.#fallBack();

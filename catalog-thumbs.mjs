@@ -142,7 +142,8 @@ export class Thumbnails {
       try {
         engine.dispose();
       } catch {}
-      this.engine = undefined;
+      this.engine = null;
+      this.failedAt = Date.now();
       this.job = null;
       if (this.requests.get(entry.id) === entry) this.requests.delete(entry.id);
       this.onReady(entry.id);
