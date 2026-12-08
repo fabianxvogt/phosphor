@@ -1,11 +1,12 @@
 import { createServer } from "node:http";
 import { readFile, mkdir, stat } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, firefox, webkit } from "playwright-core";
 import { installProbes } from "../tests/browser/client.mjs";
 
-export const root = resolve(new URL("..", import.meta.url).pathname);
+export const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 export const artifactRoot = resolve(root, "artifacts");
 export function options(extra = {}) {
   return parseArgs({

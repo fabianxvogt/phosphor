@@ -48,3 +48,32 @@ test("control page preloads only the first scene module, not all scenes", async 
   assert.ok(scenesPreloaded.length <= 4, scenesPreloaded.join(","));
   assert.ok(!html.includes('href="scene-voxel.mjs"'));
 });
+
+test("lazy scenes: a module that fails to load is retried, reported to the page, and loadable later", async () => {
+  const missing = `.lazy-missing-${process.pid}.mjs`;
+  const file = resolve(root, `.lazy-scenes-retry-${process.pid}.mjs`);
+  const source = (await lazyScenesSource(root)).replace("./scene-pulse.mjs", `./${missing}`);
+  assert.ok(source.includes(missing));
+  await writeFile(file, source);
+  const events = [];
+  const previous = globalThis.dispatchEvent;
+  globalThis.dispatchEvent = (event) => events.push(event);
+  try {
+    const lazy = (await import(pathToFileURL(file).href)).default;
+    const stub = lazy.find((scene) => scene.id === "pulse");
+    await assert.rejects(stub.load());
+    assert.equal(stub.loaded, false);
+    assert.equal(events.length, 1, "one failure event after the retries");
+    assert.equal(events[0].type, "phosphor-scene-load-failed");
+    assert.equal(events[0].detail.id, "pulse");
+    // The file shows up (network back / release fixed): the same stub recovers.
+    await writeFile(resolve(root, missing), "export default { fragment: 'recovered' };");
+    assert.equal(await stub.load(), stub);
+    assert.equal(stub.loaded, true);
+    assert.equal(stub.fragment, "recovered");
+  } finally {
+    globalThis.dispatchEvent = previous;
+    await rm(file, { force: true });
+    await rm(resolve(root, missing), { force: true });
+  }
+});
